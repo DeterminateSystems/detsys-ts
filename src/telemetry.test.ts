@@ -44,6 +44,20 @@ test("contextFromTraceparent recovers the span context from a traceparent", () =
   expect(spanContext?.spanId).toBe(spanId);
 });
 
+test("contextFromTraceparent keeps the tracestate that came with it", () => {
+  const context = otel.contextFromTraceparent(
+    `00-${"a".repeat(32)}-${"b".repeat(16)}-01`,
+    "ot=rv:0123456789abcd",
+  );
+
+  expect(trace.getSpanContext(context)?.traceState?.serialize()).toBe("ot=rv:0123456789abcd");
+});
+
+test("tracestateOf is undefined for a span with no trace state", () => {
+  expect(otel.tracestateOf(otel.getTracer().startSpan("no-op"))).toBeUndefined();
+  expect(otel.tracestateOf(undefined)).toBeUndefined();
+});
+
 test("contextFromTraceparent falls back to the root context on junk input", () => {
   expect(otel.contextFromTraceparent(undefined)).toBe(ROOT_CONTEXT);
   expect(otel.contextFromTraceparent("")).toBe(ROOT_CONTEXT);

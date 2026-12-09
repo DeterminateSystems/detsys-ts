@@ -470,6 +470,22 @@ export function traceparentOf(span: otelApi.Span | undefined): string | undefine
 }
 
 /**
+ * Serialize the W3C `tracestate` of a span, to go with {@link traceparentOf}.
+ *
+ * The sampling randomness of the trace is in it.
+ * Returns undefined when the span has none.
+ */
+export function tracestateOf(span: otelApi.Span | undefined): string | undefined {
+  if (span === undefined || !otelApi.isSpanContextValid(span.spanContext())) {
+    return undefined;
+  }
+
+  const tracestate = span.spanContext().traceState?.serialize();
+
+  return tracestate === undefined || tracestate === "" ? undefined : tracestate;
+}
+
+/**
  * The W3C trace context headers of the operation in progress, for an outgoing
  * HTTP request.
  *
@@ -478,8 +494,8 @@ export function traceparentOf(span: otelApi.Span | undefined): string | undefine
  *
  * The headers describe the span that is active now.
  * When no span is active yet -- a request the Action makes before it starts a
- * span of its own -- they describe the span that `$TRACEPARENT` names, which is
- * the span of the program that started this one.
+ * span of its own -- they describe the span that `$TRACEPARENT` and
+ * `$TRACESTATE` name, which is the span of the program that started this one.
  *
  * The result is empty when the export is off.
  * A no-op span's context is all zeroes, and is not a valid parent.
@@ -488,7 +504,7 @@ export function traceContextHeaders(): Record<string, string> {
   const active = otelApi.context.active();
   const context =
     otelApi.trace.getSpanContext(active) === undefined
-      ? contextFromTraceparent(process.env.TRACEPARENT)
+      ? contextFromTraceparent(process.env.TRACEPARENT, process.env.TRACESTATE)
       : active;
 
   const carrier: Record<string, string> = {};
@@ -501,13 +517,23 @@ export function traceContextHeaders(): Record<string, string> {
  * Rebuild a Context from a W3C `traceparent` value, so a span started in one
  * process can parent spans started in another. Falls back to the root context
  * when `traceparent` is absent or unparseable.
+ *
+ * Give the `tracestate` that came with it, if there is one.
  */
-export function contextFromTraceparent(traceparent: string | undefined): otelApi.Context {
+export function contextFromTraceparent(
+  traceparent: string | undefined,
+  tracestate?: string,
+): otelApi.Context {
   if (traceparent === undefined || traceparent === "") {
     return otelApi.ROOT_CONTEXT;
   }
 
-  return PROPAGATOR.extract(otelApi.ROOT_CONTEXT, { traceparent }, otelApi.defaultTextMapGetter);
+  const carrier: Record<string, string> = { traceparent };
+  if (tracestate !== undefined && tracestate !== "") {
+    carrier.tracestate = tracestate;
+  }
+
+  return PROPAGATOR.extract(otelApi.ROOT_CONTEXT, carrier, otelApi.defaultTextMapGetter);
 }
 
 /** Mark `span` as failed and attach the exception to it. */

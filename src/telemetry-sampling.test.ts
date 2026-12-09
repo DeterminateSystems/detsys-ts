@@ -37,6 +37,18 @@ describe("sampling randomness", () => {
     expect(post.spanContext().traceState?.serialize()).toBe(expected);
     expect(main.spanContext().traceId).not.toBe(post.spanContext().traceId);
 
+    // A child process gets the randomness, and so do the requests it makes.
+    expect(otel.tracestateOf(main)).toBe(expected);
+
+    process.env.TRACEPARENT = otel.traceparentOf(main);
+    process.env.TRACESTATE = otel.tracestateOf(main);
+    expect(otel.traceContextHeaders()).toStrictEqual({
+      traceparent: otel.traceparentOf(main),
+      tracestate: expected,
+    });
+    delete process.env.TRACEPARENT;
+    delete process.env.TRACESTATE;
+
     main.end();
     post.end();
 
