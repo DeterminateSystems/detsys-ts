@@ -90,23 +90,6 @@ const SHUTDOWN_TIMEOUT_MS = 5_000;
  */
 const DEFAULT_ATTRIBUTE_VALUE_LENGTH_LIMIT = 8_192;
 
-/**
- * The attribute that tells the collector to keep this data.
- *
- * `sampling.priority` is the usual name for such a signal.
- * This SDK samples at the head and keeps everything, thus the attribute only
- * speaks to the tail sampler of the collector.
- */
-export const ATTR_SAMPLING_PRIORITY = "sampling.priority";
-
-/**
- * The value of {@link ATTR_SAMPLING_PRIORITY} that means "keep this trace".
- *
- * Any value above zero means the same thing.
- * Zero means the opposite: discard the trace.
- */
-const SAMPLING_PRIORITY_KEEP = 1;
-
 /** The OTLP environment variables a child process inherits from this run. */
 const OTLP_EXPORT_VARIABLES = [
   "OTEL_EXPORTER_OTLP_ENDPOINT",
@@ -256,32 +239,6 @@ export function applyOtlpEnvironmentDefaults(): void {
   if (otelCore.getNumberFromEnv("OTEL_ATTRIBUTE_VALUE_LENGTH_LIMIT") === undefined) {
     process.env.OTEL_ATTRIBUTE_VALUE_LENGTH_LIMIT = `${DEFAULT_ATTRIBUTE_VALUE_LENGTH_LIMIT}`;
   }
-
-  if (actionsCore.isDebug()) {
-    markRunAsHighPriority();
-  }
-}
-
-/**
- * Ask the collector to keep the data of this run.
- *
- * The attribute goes in `OTEL_RESOURCE_ATTRIBUTES`.
- * Thus it is on the data of this process, and on the data of each program the
- * Action runs, which all read that variable.
- * Only a value the user set for {@link ATTR_SAMPLING_PRIORITY} stays: theirs is
- * the priority they meant to use.
- */
-function markRunAsHighPriority(): void {
-  const attributes = otelCore.parseKeyPairsIntoRecord(
-    otelCore.getStringFromEnv("OTEL_RESOURCE_ATTRIBUTES"),
-  );
-
-  if (attributes[ATTR_SAMPLING_PRIORITY] !== undefined) {
-    return;
-  }
-
-  attributes[ATTR_SAMPLING_PRIORITY] = `${SAMPLING_PRIORITY_KEEP}`;
-  process.env.OTEL_RESOURCE_ATTRIBUTES = encodeKeyPairs(attributes);
 }
 
 /**
