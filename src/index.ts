@@ -718,6 +718,26 @@ export abstract class DetSysAction {
     return environment;
   }
 
+  /**
+   * The complete environment for a child process: this process's
+   * environment, and {@link getTelemetryEnvironment}.
+   *
+   * Give it as the `env` of an exec, so that the child's spans go under the
+   * span that is active now. A child that only inherits the environment goes
+   * under the phase span.
+   */
+  async getChildEnvironment(): Promise<Record<string, string>> {
+    const environment: Record<string, string> = {};
+
+    for (const [name, value] of Object.entries(process.env)) {
+      if (value !== undefined) {
+        environment[name] = value;
+      }
+    }
+
+    return { ...environment, ...(await this.getTelemetryEnvironment()) };
+  }
+
   async getClient(): Promise<Got> {
     return this.idsHost.getGot((incitingError: unknown, prevUrl: URL, nextUrl: URL) => {
       this.recordPlausibleTimeout(incitingError);
@@ -1339,6 +1359,7 @@ export abstract class DetSysAction {
       let output = "";
 
       const options: actionsExec.ExecOptions = {};
+      options.env = await this.getChildEnvironment();
       options.silent = true;
       options.listeners = {
         stdout: (data) => {
@@ -1398,6 +1419,7 @@ export abstract class DetSysAction {
 
       try {
         ({ stdout: output } = await actionsExec.getExecOutput("nix", ["--version"], {
+          env: await this.getChildEnvironment(),
           silent: true,
         }));
         output = output.trim() || "unknown";
