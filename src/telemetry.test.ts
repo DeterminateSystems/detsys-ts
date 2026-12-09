@@ -136,6 +136,7 @@ describe("applyOtlpEnvironmentDefaults", () => {
       // oxlint-disable-next-line no-dynamic-delete Needed to remove variables from the process environment
       delete process.env[variable];
     }
+    delete process.env.RUNNER_DEBUG;
   });
 
   test("points an unconfigured run at our collector, with its token", () => {
@@ -190,6 +191,53 @@ describe("applyOtlpEnvironmentDefaults", () => {
       "OTEL_EXPORTER_OTLP_ENDPOINT",
       "OTEL_EXPORTER_OTLP_HEADERS",
     ]);
+  });
+
+  test("an ordinary run is not marked as a debug run", () => {
+    otel.applyOtlpEnvironmentDefaults();
+
+    expect(process.env.OTEL_RESOURCE_ATTRIBUTES).toBeUndefined();
+  });
+
+  test("a debug run is marked as one", () => {
+    process.env.RUNNER_DEBUG = "1";
+
+    otel.applyOtlpEnvironmentDefaults();
+
+    expect(parseKeyPairsIntoRecord(process.env.OTEL_RESOURCE_ATTRIBUTES)[otel.ATTR_DEBUG]).toBe(
+      "true",
+    );
+  });
+
+  test("a debug run marks each program it runs", () => {
+    process.env.RUNNER_DEBUG = "1";
+
+    otel.applyOtlpEnvironmentDefaults();
+
+    expect(otel.otlpExportEnvironment().OTEL_RESOURCE_ATTRIBUTES).toBe(
+      process.env.OTEL_RESOURCE_ATTRIBUTES,
+    );
+  });
+
+  test("a debug run keeps the other attributes of the user", () => {
+    process.env.RUNNER_DEBUG = "1";
+    process.env.OTEL_RESOURCE_ATTRIBUTES = "deployment.environment=staging";
+
+    otel.applyOtlpEnvironmentDefaults();
+
+    expect(parseKeyPairsIntoRecord(process.env.OTEL_RESOURCE_ATTRIBUTES)).toStrictEqual({
+      "deployment.environment": "staging",
+      [otel.ATTR_DEBUG]: "true",
+    });
+  });
+
+  test("a debug run keeps a value the user set", () => {
+    process.env.RUNNER_DEBUG = "1";
+    process.env.OTEL_RESOURCE_ATTRIBUTES = `${otel.ATTR_DEBUG}=false`;
+
+    otel.applyOtlpEnvironmentDefaults();
+
+    expect(process.env.OTEL_RESOURCE_ATTRIBUTES).toBe(`${otel.ATTR_DEBUG}=false`);
   });
 });
 

@@ -90,6 +90,9 @@ const SHUTDOWN_TIMEOUT_MS = 5_000;
  */
 const DEFAULT_ATTRIBUTE_VALUE_LENGTH_LIMIT = 8_192;
 
+/** The resource attribute that says this run has debug logging on. */
+export const ATTR_DEBUG = "detsys.debug";
+
 /** The OTLP environment variables a child process inherits from this run. */
 const OTLP_EXPORT_VARIABLES = [
   "OTEL_EXPORTER_OTLP_ENDPOINT",
@@ -239,6 +242,31 @@ export function applyOtlpEnvironmentDefaults(): void {
   if (otelCore.getNumberFromEnv("OTEL_ATTRIBUTE_VALUE_LENGTH_LIMIT") === undefined) {
     process.env.OTEL_ATTRIBUTE_VALUE_LENGTH_LIMIT = `${DEFAULT_ATTRIBUTE_VALUE_LENGTH_LIMIT}`;
   }
+
+  if (actionsCore.isDebug()) {
+    markRunAsDebug();
+  }
+}
+
+/**
+ * Mark the data of this run as that of a debug run.
+ *
+ * The attribute goes in `OTEL_RESOURCE_ATTRIBUTES`.
+ * Thus it is on the data of this process, and on the data of each program the
+ * Action runs, which all read that variable.
+ * A value the user set for {@link ATTR_DEBUG} stays.
+ */
+function markRunAsDebug(): void {
+  const attributes = otelCore.parseKeyPairsIntoRecord(
+    otelCore.getStringFromEnv("OTEL_RESOURCE_ATTRIBUTES"),
+  );
+
+  if (attributes[ATTR_DEBUG] !== undefined) {
+    return;
+  }
+
+  attributes[ATTR_DEBUG] = "true";
+  process.env.OTEL_RESOURCE_ATTRIBUTES = encodeKeyPairs(attributes);
 }
 
 /**
