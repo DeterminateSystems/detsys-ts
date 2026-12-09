@@ -44,6 +44,20 @@ test("contextFromTraceparent recovers the span context from a traceparent", () =
   expect(spanContext?.spanId).toBe(spanId);
 });
 
+test("contextFromTraceparent keeps the tracestate that came with it", () => {
+  const context = otel.contextFromTraceparent(
+    `00-${"a".repeat(32)}-${"b".repeat(16)}-01`,
+    "ot=rv:0123456789abcd",
+  );
+
+  expect(trace.getSpanContext(context)?.traceState?.serialize()).toBe("ot=rv:0123456789abcd");
+});
+
+test("tracestateOf is undefined for a span with no trace state", () => {
+  expect(otel.tracestateOf(otel.getTracer().startSpan("no-op"))).toBeUndefined();
+  expect(otel.tracestateOf(undefined)).toBeUndefined();
+});
+
 test("contextFromTraceparent falls back to the root context on junk input", () => {
   expect(otel.contextFromTraceparent(undefined)).toBe(ROOT_CONTEXT);
   expect(otel.contextFromTraceparent("")).toBe(ROOT_CONTEXT);
@@ -179,23 +193,23 @@ describe("applyOtlpEnvironmentDefaults", () => {
     ]);
   });
 
-  test("an ordinary run asks for no special treatment", () => {
+  test("an ordinary run is not marked as a debug run", () => {
     otel.applyOtlpEnvironmentDefaults();
 
     expect(process.env.OTEL_RESOURCE_ATTRIBUTES).toBeUndefined();
   });
 
-  test("a debug run asks the collector to keep its data", () => {
+  test("a debug run is marked as one", () => {
     process.env.RUNNER_DEBUG = "1";
 
     otel.applyOtlpEnvironmentDefaults();
 
-    expect(
-      parseKeyPairsIntoRecord(process.env.OTEL_RESOURCE_ATTRIBUTES)[otel.ATTR_SAMPLING_PRIORITY],
-    ).toBe("1");
+    expect(parseKeyPairsIntoRecord(process.env.OTEL_RESOURCE_ATTRIBUTES)[otel.ATTR_DEBUG]).toBe(
+      "true",
+    );
   });
 
-  test("a debug run tells each program it runs to do the same", () => {
+  test("a debug run marks each program it runs", () => {
     process.env.RUNNER_DEBUG = "1";
 
     otel.applyOtlpEnvironmentDefaults();
@@ -213,17 +227,17 @@ describe("applyOtlpEnvironmentDefaults", () => {
 
     expect(parseKeyPairsIntoRecord(process.env.OTEL_RESOURCE_ATTRIBUTES)).toStrictEqual({
       "deployment.environment": "staging",
-      [otel.ATTR_SAMPLING_PRIORITY]: "1",
+      [otel.ATTR_DEBUG]: "true",
     });
   });
 
-  test("a debug run keeps a priority the user set", () => {
+  test("a debug run keeps a value the user set", () => {
     process.env.RUNNER_DEBUG = "1";
-    process.env.OTEL_RESOURCE_ATTRIBUTES = `${otel.ATTR_SAMPLING_PRIORITY}=0`;
+    process.env.OTEL_RESOURCE_ATTRIBUTES = `${otel.ATTR_DEBUG}=false`;
 
     otel.applyOtlpEnvironmentDefaults();
 
-    expect(process.env.OTEL_RESOURCE_ATTRIBUTES).toBe(`${otel.ATTR_SAMPLING_PRIORITY}=0`);
+    expect(process.env.OTEL_RESOURCE_ATTRIBUTES).toBe(`${otel.ATTR_DEBUG}=false`);
   });
 });
 

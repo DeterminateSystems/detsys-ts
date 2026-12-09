@@ -86,6 +86,7 @@ const STATE_KEY_CROSS_PHASE_ID = "detsys_cross_phase_id";
 // The standard variable that carries the trace context between programs.
 // Each phase sets it for the programs it runs, and for those programs only.
 const ENV_TRACEPARENT = "TRACEPARENT";
+const ENV_TRACESTATE = "TRACESTATE";
 
 // The ID that ties together the traces of one workflow job. Every step of the
 // job reads it, and so does each program the steps run.
@@ -633,6 +634,15 @@ export abstract class DetSysAction {
       // variable changes in this process only, thus no later step of the job
       // inherits it.
       process.env[ENV_TRACEPARENT] = traceparent;
+
+      // The sampling randomness is in the trace state. Without it the
+      // collector decides on the spans of those programs separately.
+      const tracestate = otel.tracestateOf(span);
+      if (tracestate === undefined) {
+        delete process.env.TRACESTATE;
+      } else {
+        process.env[ENV_TRACESTATE] = tracestate;
+      }
     }
 
     this.phaseSpan = span;
@@ -689,8 +699,18 @@ export abstract class DetSysAction {
   }
 
   /**
+   * The W3C `tracestate` that goes with {@link getTraceparent}.
+   *
+   * Hand this to a child process as `$TRACESTATE`.
+   */
+  getTracestate(): string | undefined {
+    return otel.tracestateOf(otelApi.trace.getActiveSpan() ?? this.phaseSpan);
+  }
+
+  /**
    * The environment variables that let a child process add data to this
-   * Action's trace: the current `$TRACEPARENT`, the invocation ID, and the
+   * Action's trace: the current `$TRACEPARENT` and `$TRACESTATE`, the
+   * invocation ID, and the
    * OTLP export settings.
    *
    * Add these variables to the environment of each child process to trace.
@@ -715,7 +735,32 @@ export abstract class DetSysAction {
       environment[ENV_TRACEPARENT] = traceparent;
     }
 
+    const tracestate = this.getTracestate();
+    if (tracestate !== undefined) {
+      environment[ENV_TRACESTATE] = tracestate;
+    }
+
     return environment;
+  }
+
+  /**
+   * The complete environment for a child process: this process's
+   * environment, and {@link getTelemetryEnvironment}.
+   *
+   * Give it as the `env` of an exec, so that the child's spans go under the
+   * span that is active now. A child that only inherits the environment goes
+   * under the phase span.
+   */
+  async getChildEnvironment(): Promise<Record<string, string>> {
+    const environment: Record<string, string> = {};
+
+    for (const [name, value] of Object.entries(process.env)) {
+      if (value !== undefined) {
+        environment[name] = value;
+      }
+    }
+
+    return { ...environment, ...(await this.getTelemetryEnvironment()) };
   }
 
   async getClient(): Promise<Got> {
@@ -1339,6 +1384,7 @@ export abstract class DetSysAction {
       let output = "";
 
       const options: actionsExec.ExecOptions = {};
+      options.env = await this.getChildEnvironment();
       options.silent = true;
       options.listeners = {
         stdout: (data) => {
@@ -1398,6 +1444,7 @@ export abstract class DetSysAction {
 
       try {
         ({ stdout: output } = await actionsExec.getExecOutput("nix", ["--version"], {
+          env: await this.getChildEnvironment(),
           silent: true,
         }));
         output = output.trim() || "unknown";
@@ -1512,5 +1559,6 @@ export {
   recordSpanError,
   traceContextHeaders,
   traceparentOf,
+  tracestateOf,
   withSpan,
 } from "./telemetry.js";

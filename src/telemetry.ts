@@ -90,22 +90,8 @@ const SHUTDOWN_TIMEOUT_MS = 5_000;
  */
 const DEFAULT_ATTRIBUTE_VALUE_LENGTH_LIMIT = 8_192;
 
-/**
- * The attribute that tells the collector to keep this data.
- *
- * `sampling.priority` is the usual name for such a signal.
- * This SDK samples at the head and keeps everything, thus the attribute only
- * speaks to the tail sampler of the collector.
- */
-export const ATTR_SAMPLING_PRIORITY = "sampling.priority";
-
-/**
- * The value of {@link ATTR_SAMPLING_PRIORITY} that means "keep this trace".
- *
- * Any value above zero means the same thing.
- * Zero means the opposite: discard the trace.
- */
-const SAMPLING_PRIORITY_KEEP = 1;
+/** The resource attribute that says this run has debug logging on. */
+export const ATTR_DEBUG = "detsys.debug";
 
 /** The OTLP environment variables a child process inherits from this run. */
 const OTLP_EXPORT_VARIABLES = [
@@ -258,29 +244,28 @@ export function applyOtlpEnvironmentDefaults(): void {
   }
 
   if (actionsCore.isDebug()) {
-    markRunAsHighPriority();
+    markRunAsDebug();
   }
 }
 
 /**
- * Ask the collector to keep the data of this run.
+ * Mark the data of this run as that of a debug run.
  *
  * The attribute goes in `OTEL_RESOURCE_ATTRIBUTES`.
  * Thus it is on the data of this process, and on the data of each program the
  * Action runs, which all read that variable.
- * Only a value the user set for {@link ATTR_SAMPLING_PRIORITY} stays: theirs is
- * the priority they meant to use.
+ * A value the user set for {@link ATTR_DEBUG} stays.
  */
-function markRunAsHighPriority(): void {
+function markRunAsDebug(): void {
   const attributes = otelCore.parseKeyPairsIntoRecord(
     otelCore.getStringFromEnv("OTEL_RESOURCE_ATTRIBUTES"),
   );
 
-  if (attributes[ATTR_SAMPLING_PRIORITY] !== undefined) {
+  if (attributes[ATTR_DEBUG] !== undefined) {
     return;
   }
 
-  attributes[ATTR_SAMPLING_PRIORITY] = `${SAMPLING_PRIORITY_KEEP}`;
+  attributes[ATTR_DEBUG] = "true";
   process.env.OTEL_RESOURCE_ATTRIBUTES = encodeKeyPairs(attributes);
 }
 
@@ -513,6 +498,22 @@ export function traceparentOf(span: otelApi.Span | undefined): string | undefine
 }
 
 /**
+ * Serialize the W3C `tracestate` of a span, to go with {@link traceparentOf}.
+ *
+ * The sampling randomness of the trace is in it.
+ * Returns undefined when the span has none.
+ */
+export function tracestateOf(span: otelApi.Span | undefined): string | undefined {
+  if (span === undefined || !otelApi.isSpanContextValid(span.spanContext())) {
+    return undefined;
+  }
+
+  const tracestate = span.spanContext().traceState?.serialize();
+
+  return tracestate === undefined || tracestate === "" ? undefined : tracestate;
+}
+
+/**
  * The W3C trace context headers of the operation in progress, for an outgoing
  * HTTP request.
  *
@@ -521,8 +522,8 @@ export function traceparentOf(span: otelApi.Span | undefined): string | undefine
  *
  * The headers describe the span that is active now.
  * When no span is active yet -- a request the Action makes before it starts a
- * span of its own -- they describe the span that `$TRACEPARENT` names, which is
- * the span of the program that started this one.
+ * span of its own -- they describe the span that `$TRACEPARENT` and
+ * `$TRACESTATE` name, which is the span of the program that started this one.
  *
  * The result is empty when the export is off.
  * A no-op span's context is all zeroes, and is not a valid parent.
@@ -531,7 +532,7 @@ export function traceContextHeaders(): Record<string, string> {
   const active = otelApi.context.active();
   const context =
     otelApi.trace.getSpanContext(active) === undefined
-      ? contextFromTraceparent(process.env.TRACEPARENT)
+      ? contextFromTraceparent(process.env.TRACEPARENT, process.env.TRACESTATE)
       : active;
 
   const carrier: Record<string, string> = {};
@@ -544,13 +545,23 @@ export function traceContextHeaders(): Record<string, string> {
  * Rebuild a Context from a W3C `traceparent` value, so a span started in one
  * process can parent spans started in another. Falls back to the root context
  * when `traceparent` is absent or unparseable.
+ *
+ * Give the `tracestate` that came with it, if there is one.
  */
-export function contextFromTraceparent(traceparent: string | undefined): otelApi.Context {
+export function contextFromTraceparent(
+  traceparent: string | undefined,
+  tracestate?: string,
+): otelApi.Context {
   if (traceparent === undefined || traceparent === "") {
     return otelApi.ROOT_CONTEXT;
   }
 
-  return PROPAGATOR.extract(otelApi.ROOT_CONTEXT, { traceparent }, otelApi.defaultTextMapGetter);
+  const carrier: Record<string, string> = { traceparent };
+  if (tracestate !== undefined && tracestate !== "") {
+    carrier.tracestate = tracestate;
+  }
+
+  return PROPAGATOR.extract(otelApi.ROOT_CONTEXT, carrier, otelApi.defaultTextMapGetter);
 }
 
 /** Mark `span` as failed and attach the exception to it. */
