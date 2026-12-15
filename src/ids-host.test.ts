@@ -2,7 +2,7 @@ import type { SrvRecord } from "node:dns";
 import { type Server, createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 
-import { afterEach, assert, describe, expect, test } from "vitest";
+import { afterEach, assert, describe, expect, test, vi } from "vitest";
 
 import * as idsHost from "./ids-host.js";
 
@@ -384,4 +384,56 @@ test("weightedRandom orders records acceptably predictably", () => {
     1 / 6,
     "1 should be first approximately 1/6 of the time",
   );
+});
+
+describe("weightedRandom with a controlled random source", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  function mockRandom(values: number[]): () => number {
+    let calls = 0;
+    vi.spyOn(Math, "random").mockImplementation(() => {
+      calls++;
+      if (calls > 100) {
+        throw new Error("weightedRandom did not terminate");
+      }
+      return values[Math.min(calls - 1, values.length - 1)];
+    });
+    return () => calls;
+  }
+
+  test("equal weights use cumulative boundaries", () => {
+    const records = [mkRecord(1, 0, "a"), mkRecord(1, 0, "b"), mkRecord(1, 0, "c")];
+
+    mockRandom([0]);
+    expect(idsHost.weightedRandom(records)[0]).toBe(records[0]);
+
+    mockRandom([0.34]);
+    expect(idsHost.weightedRandom(records)[0]).toBe(records[1]);
+
+    mockRandom([0.99]);
+    expect(idsHost.weightedRandom(records)[0]).toBe(records[2]);
+  });
+
+  test("all-zero weights terminate and return every record", () => {
+    const records = [mkRecord(0, 0, "a"), mkRecord(0, 0, "b")];
+    mockRandom([0.5]);
+
+    const result = idsHost.weightedRandom(records);
+
+    expect(result).toHaveLength(2);
+    expect(new Set(result)).toStrictEqual(new Set(records));
+  });
+
+  test("a positive weight is picked before zero weights, and the loop terminates", () => {
+    const records = [mkRecord(0, 0, "a"), mkRecord(1, 0, "b"), mkRecord(0, 0, "c")];
+    mockRandom([0.5]);
+
+    const result = idsHost.weightedRandom(records);
+
+    expect(result[0]).toBe(records[1]);
+    expect(result).toHaveLength(3);
+    expect(new Set(result)).toStrictEqual(new Set(records));
+  });
 });
