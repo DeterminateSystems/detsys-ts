@@ -297,22 +297,27 @@ export function weightedRandom(records: SrvRecord[]): SrvRecord[] {
 
   while (scratchRecords.length > 0) {
     const weights: number[] = [];
+    let total = 0;
 
-    {
-      for (let i = 0; i < scratchRecords.length; i++) {
-        weights.push(scratchRecords[i].weight + (i > 0 ? scratchRecords[i - 1].weight : 0));
-      }
+    for (const record of scratchRecords) {
+      total += record.weight;
+      weights.push(total);
     }
 
-    const point = Math.random() * weights[weights.length - 1];
-
-    for (let selectedIndex = 0; selectedIndex < weights.length; selectedIndex++) {
-      if (weights[selectedIndex] > point) {
-        // Remove our selected record and add it to the result
-        result.push(scratchRecords.splice(selectedIndex, 1)[0]);
-        break;
+    let selectedIndex: number;
+    if (total > 0) {
+      const point = Math.random() * total;
+      selectedIndex = weights.findIndex((w) => w > point);
+      if (selectedIndex === -1) {
+        selectedIndex = scratchRecords.length - 1;
       }
+    } else {
+      // Only zero-weight records remain: RFC 2782 says to pick among them uniformly.
+      selectedIndex = Math.floor(Math.random() * scratchRecords.length);
     }
+
+    // Remove our selected record and add it to the result
+    result.push(scratchRecords.splice(selectedIndex, 1)[0]);
   }
 
   return result;
